@@ -5,7 +5,7 @@
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
-  background-color: #0a0a0a; 
+  background-color: #0a0a0a;
 }
 
 ::-webkit-scrollbar-thumb {
@@ -29,7 +29,17 @@
   -webkit-app-region: no-drag;
 }
 
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
 body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  background-color: #000000;
+  overscroll-behavior: none;
 }

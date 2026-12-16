@@ -1,0 +1,7 @@
+{
+  "default": "icon-centered.png",
+  "bg_color": "#09090b",
+  "android_bg": "icon-android-bg.png",
+  "android_fg": "icon-android-fg.png",
+  "android_fg_scale": 96
+}

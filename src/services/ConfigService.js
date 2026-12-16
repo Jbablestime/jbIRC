@@ -7,19 +7,37 @@ const KEYS = {
 const DEFAULTS = {
     connection: {
         nick: '',
+        altNick: '',
         server: 'thepiratesplunder.org',
         port: 6697,
         channels: '#TPP',
         tls: true,
+        allowInvalidCerts: true,
         client: "jbIRC",
         saslEnabled: false,
+        saslMechanism: 'PLAIN',
         saslAccount: '',
+        autoReconnect: true,
+        performCommands: '',
     },
     settings: {
         themeColor: 'purple',
         fontSize: 'normal',
         showTimestamps: true,
-        timestampFormat: '24h'
+        timestampFormat: '24h',
+        autoReconnect: true,
+        autoLoadHistory: true,
+        desktopNotifications: true,
+        vibrateOnMention: true,
+        soundOnMention: false,
+        typingIndicators: true,
+        linkPreviews: false,
+        mobileSwipeDrawers: true,
+        joinPartFilter: 'smart',
+        defaultQuitMessage: 'jbIRC',
+        defaultPartMessage: '',
+        highlightWords: '',
+        ignoreList: [],
     },
     favorites: {
         servers: [],
@@ -41,8 +59,11 @@ export const ConfigService = {
     saveConnection: (formData) => {
         try {
             const toSave = { ...formData };
-            delete toSave.saslPassword; 
-            
+            delete toSave.saslPassword;
+            delete toSave.serverPassword;
+            delete toSave.clientCertPem;
+            delete toSave.clientKeyPem;
+
             localStorage.setItem(KEYS.CONNECTION, JSON.stringify(toSave));
         } catch (e) {
             console.error('Failed to save connection config:', e);
