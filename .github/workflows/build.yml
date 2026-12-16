@@ -66,14 +66,19 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: |
+            platform-tools
+            platforms;android-36
+            build-tools;36.0.0
+            ndk;27.2.12479018
 
-      - name: Install Android NDK & Build Tools
+      - name: Configure NDK environment
         run: |
-          echo "y" | sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> $GITHUB_ENV
 
       - name: Install Rust & Android targets
@@ -114,16 +119,20 @@ jobs:
           fi
 
           find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" | while read -r apk; do
+            signed_apk="${apk%-unsigned.apk}.apk"
             aligned="${apk%.apk}-aligned.apk"
             "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$apk" "$aligned"
-            mv "$aligned" "$apk"
+            mv "$aligned" "$signed_apk"
+            if [ "$apk" != "$signed_apk" ]; then
+              rm -f "$apk"
+            fi
             "$BUILD_TOOLS_DIR/apksigner" sign \
               --ks "$KEYSTORE_PATH" \
               --ks-pass "pass:$KS_PASS" \
               --ks-key-alias "$KEY_ALIAS" \
               --key-pass "pass:$KEY_PASS" \
-              "$apk"
-            "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$apk"
+              "$signed_apk"
+            "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$signed_apk"
           done
           rm -f "$KEYSTORE_PATH"
 
