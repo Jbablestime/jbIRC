@@ -73,7 +73,7 @@ jobs:
 
       - name: Install Android NDK & Build Tools
         run: |
-          echo "y" | sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "y" | sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> $GITHUB_ENV
 
       - name: Install Rust & Android targets
@@ -89,6 +89,43 @@ jobs:
           npx tauri android init --ci
           npx tauri icon src-tauri/icon-manifest.json
           npx tauri android build --apk
+
+      - name: Sign & verify Android APKs
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          BUILD_TOOLS_DIR="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          KEYSTORE_PATH="/tmp/jbirc-release.keystore"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            KS_PASS="$ANDROID_KEYSTORE_PASSWORD"
+            KEY_ALIAS="$ANDROID_KEY_ALIAS"
+            KEY_PASS="$ANDROID_KEY_PASSWORD"
+          else
+            KS_PASS="jbirc-ci-keystore"
+            KEY_ALIAS="jbirc"
+            KEY_PASS="jbirc-ci-keystore"
+            keytool -genkeypair -v -keystore "$KEYSTORE_PATH" -storepass "$KS_PASS" \
+              -alias "$KEY_ALIAS" -keypass "$KEY_PASS" -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=jbIRC, O=jbIRC, C=US"
+          fi
+
+          find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" | while read -r apk; do
+            aligned="${apk%.apk}-aligned.apk"
+            "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$apk" "$aligned"
+            mv "$aligned" "$apk"
+            "$BUILD_TOOLS_DIR/apksigner" sign \
+              --ks "$KEYSTORE_PATH" \
+              --ks-pass "pass:$KS_PASS" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --key-pass "pass:$KEY_PASS" \
+              "$apk"
+            "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$apk"
+          done
+          rm -f "$KEYSTORE_PATH"
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4

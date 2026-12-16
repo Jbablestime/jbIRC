@@ -103,3 +103,8 @@ wss/
 android/
 capacitor.config.ts
 src/utils/environment.js
+
+# Android signing artifacts
+*.keystore
+*.jks
+keystore.properties
