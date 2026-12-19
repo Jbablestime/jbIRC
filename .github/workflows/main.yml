@@ -1,0 +1,153 @@
+name: Build and Release Specifically
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach assets to'
+        required: true
+        default: 'v2.0.1'
+
+permissions:
+  contents: write
+
+jobs:
+  build-desktop:
+    runs-on: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [windows-latest, ubuntu-latest, macos-latest]
+
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build & Release Tauri Desktop App
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ inputs.tag || 'v__VERSION__' }}
+          releaseName: 'jbIRC v__VERSION__'
+          releaseBody: 'See the assets to download and install jbIRC.'
+          releaseDraft: false
+          prerelease: false
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android NDK & Build Tools
+        run: |
+          echo "y" | sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> $GITHUB_ENV
+
+      - name: Install Rust & Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Initialize & Build Android APK
+        run: |
+          npx tauri android init --ci
+          npx tauri icon src-tauri/icon-manifest.json
+          npx tauri android build --apk
+
+      - name: Sign & verify Android APKs
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          BUILD_TOOLS_DIR="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          KEYSTORE_PATH="/tmp/jbirc-release.keystore"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            KS_PASS="$ANDROID_KEYSTORE_PASSWORD"
+            KEY_ALIAS="$ANDROID_KEY_ALIAS"
+            KEY_PASS="$ANDROID_KEY_PASSWORD"
+          else
+            KS_PASS="jbirc-ci-keystore"
+            KEY_ALIAS="jbirc"
+            KEY_PASS="jbirc-ci-keystore"
+            keytool -genkeypair -v -keystore "$KEYSTORE_PATH" -storepass "$KS_PASS" \
+              -alias "$KEY_ALIAS" -keypass "$KEY_PASS" -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=jbIRC, O=jbIRC, C=US"
+          fi
+
+          find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" | while read -r apk; do
+            signed_apk="${apk%-unsigned.apk}.apk"
+            aligned="${apk%.apk}-aligned.apk"
+            "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$apk" "$aligned"
+            mv "$aligned" "$signed_apk"
+            if [ "$apk" != "$signed_apk" ]; then
+              rm -f "$apk"
+            fi
+            "$BUILD_TOOLS_DIR/apksigner" sign \
+              --ks "$KEYSTORE_PATH" \
+              --ks-pass "pass:$KS_PASS" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --key-pass "pass:$KEY_PASS" \
+              "$signed_apk"
+            "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$signed_apk"
+          done
+          rm -f "$KEYSTORE_PATH"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jbirc-android-apk
+          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+
+      - name: Attach Android APK to GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
