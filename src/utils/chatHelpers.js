@@ -112,9 +112,46 @@ export const getNickColor = (nick) => {
     return color;
 };
 
+const stripIrcControlCodes = (text) =>
+    (text || '').replace(/\x03(?:\d{1,2}(?:,\d{1,2})?)?|[\x02\x0F\x11\x16\x1D\x1E\x1F\x01]/g, '');
+
+const normalizeDedupTime = (m) => {
+    if (m?.isoTime) {
+        const dt = new Date(m.isoTime);
+        if (!Number.isNaN(dt.getTime())) {
+            const hh = String(dt.getHours()).padStart(2, '0');
+            const mm = String(dt.getMinutes()).padStart(2, '0');
+            return `${hh}:${mm}`;
+        }
+    }
+    const raw = (m?.time || '').trim();
+    const ampmMatch = /^(\d{1,2}):(\d{2})\s*([ap]m)$/i.exec(raw);
+    if (ampmMatch) {
+        let h = parseInt(ampmMatch[1], 10);
+        const mins = ampmMatch[2];
+        const mer = ampmMatch[3].toLowerCase();
+        if (mer === 'pm' && h < 12) h += 12;
+        if (mer === 'am' && h === 12) h = 0;
+        return `${String(h).padStart(2, '0')}:${mins}`;
+    }
+    return raw;
+};
+
+const getMessageDedupSignature = (m) => {
+    const t = normalizeDedupTime(m);
+    const nick = (m?.nick || '').toLowerCase();
+    const msg = stripIrcControlCodes(m?.message || '');
+    return `${t}|${m?.type || 'message'}|${nick}|${msg}`;
+};
+
 export const appendCappedMessage = (list, msg) => {
     if (!list || list.length === 0) return [msg];
     if (msg.msgid && list.some((m) => m.msgid === msg.msgid)) {
+        return list;
+    }
+    const sig = getMessageDedupSignature(msg);
+    const tail = list[list.length - 1];
+    if (tail && (!tail.msgid || !msg.msgid || tail.msgid === msg.msgid) && getMessageDedupSignature(tail) === sig) {
         return list;
     }
     if (list.length >= MAX_BUFFER_MESSAGES) {
@@ -127,14 +164,16 @@ export const prependCappedMessages = (existing, incoming) => {
     if (!incoming || incoming.length === 0) return existing || [];
     const current = existing || [];
     const seenIds = new Set(current.map((m) => m.msgid).filter(Boolean));
-    const seenSigs = new Set(
-        current.map((m) => `${m.time}|${m.nick}|${m.message}`)
-    );
-    const fresh = incoming.filter((m) => {
-        if (m.msgid && seenIds.has(m.msgid)) return false;
-        const sig = `${m.time}|${m.nick}|${m.message}`;
-        return !seenSigs.has(sig);
-    });
+    const seenSigs = new Set(current.map(getMessageDedupSignature));
+    const fresh = [];
+    for (const m of incoming) {
+        if (m.msgid && seenIds.has(m.msgid)) continue;
+        const sig = getMessageDedupSignature(m);
+        if (seenSigs.has(sig)) continue;
+        if (m.msgid) seenIds.add(m.msgid);
+        seenSigs.add(sig);
+        fresh.push(m);
+    }
     const merged = [...fresh, ...current];
     if (merged.length > MAX_BUFFER_MESSAGES) {
         return merged.slice(merged.length - MAX_BUFFER_MESSAGES);
@@ -145,9 +184,6 @@ export const prependCappedMessages = (existing, incoming) => {
 export const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const NICK_BOUNDARY = '[^a-zA-Z0-9_\\[\\]\\x60\\\\|{}^-]';
-
-const stripIrcControlCodes = (text) =>
-    text.replace(/\x03(?:\d{1,2}(?:,\d{1,2})?)?|[\x02\x0F\x11\x16\x1D\x1E\x1F\x01]/g, '');
 
 export const matchesHighlight = (message, nick, highlightWordsStr) => {
     if (!message) return false;

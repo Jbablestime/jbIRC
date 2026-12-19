@@ -15,12 +15,33 @@ const SYSTEM_TITLES = [
 
 export default function TitleBar() {
     const [title, setTitle] = useState("SYSTEM_BOOT...");
+    const [isMaximized, setIsMaximized] = useState(false);
     const showWindowControls = windowControls.isDesktopWindow();
 
     useEffect(() => {
         const randomTitle = SYSTEM_TITLES[Math.floor(Math.random() * SYSTEM_TITLES.length)];
         setTitle(randomTitle);
     }, []);
+
+    useEffect(() => {
+        if (!showWindowControls) return;
+        let cancelled = false;
+        const syncMaximized = async () => {
+            const maximized = await windowControls.isMaximized();
+            if (!cancelled) setIsMaximized(maximized);
+        };
+        syncMaximized();
+        const unlisten = windowControls.onResized(syncMaximized);
+        return () => {
+            cancelled = true;
+            unlisten();
+        };
+    }, [showWindowControls]);
+
+    const handleToggleMaximize = async () => {
+        const maximized = await windowControls.toggleMaximize();
+        setIsMaximized(Boolean(maximized));
+    };
 
     return (
         <div
@@ -70,13 +91,20 @@ export default function TitleBar() {
 
                         <button
                             type="button"
-                            onClick={() => windowControls.toggleMaximize()}
+                            onClick={handleToggleMaximize}
                             className="w-10 h-full flex items-center justify-center text-gray-500 hover:bg-neutral-800 hover:text-white transition-colors focus:outline-none"
-                            aria-label="Maximize window"
+                            aria-label={isMaximized ? "Restore window" : "Maximize window"}
+                            title={isMaximized ? "Restore" : "Maximize"}
                         >
-                            <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
-                            </svg>
+                            {isMaximized ? (
+                                <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 4h12v12M4 8h12v12H4V8z" />
+                                </svg>
+                            ) : (
+                                <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4h16v16H4V4z" />
+                                </svg>
+                            )}
                         </button>
 
                         <button

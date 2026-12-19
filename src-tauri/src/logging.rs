@@ -241,12 +241,13 @@ impl LogStore {
 
         let is_channel = target_clean.starts_with('#') || target_clean.starts_with('&');
         let mut matched: Vec<BufferHistoryEntry> = Vec::new();
+        let mut last_key: Option<(String, String, String, Option<i64>)> = None;
 
         for (idx, line) in content.lines().enumerate() {
             if skip_first && idx == 0 {
                 continue;
             }
-            if let Some((entry, log_nick, log_target)) = parse_log_line(line) {
+            if let Some((entry, log_nick, log_target, ts_secs)) = parse_log_line(line) {
                 let belongs = if is_channel {
                     log_target.eq_ignore_ascii_case(target_clean)
                 } else {
@@ -255,7 +256,20 @@ impl LogStore {
                             && my_nick.is_some_and(|me| log_target.eq_ignore_ascii_case(me)))
                 };
                 if belongs {
-                    matched.push(entry);
+                    let key_nick = entry.nick.to_lowercase();
+                    let is_dup = last_key.as_ref().is_some_and(|(pn, pt, pm, pts)| {
+                        *pn == key_nick
+                            && *pt == entry.msg_type
+                            && *pm == entry.message
+                            && match (*pts, ts_secs) {
+                                (Some(a), Some(b)) => (b - a).abs() <= 2,
+                                _ => matched.last().is_some_and(|prev| prev.time == entry.time),
+                            }
+                    });
+                    if !is_dup {
+                        last_key = Some((key_nick, entry.msg_type.clone(), entry.message.clone(), ts_secs));
+                        matched.push(entry);
+                    }
                 }
             }
         }
@@ -269,7 +283,7 @@ impl LogStore {
     }
 }
 
-fn parse_log_line(line: &str) -> Option<(BufferHistoryEntry, String, String)> {
+fn parse_log_line(line: &str) -> Option<(BufferHistoryEntry, String, String, Option<i64>)> {
     // Expected format: [YYYY-MM-DD HH:MM:SS] [KIND] <nick> (target): message
     let rest = line.strip_prefix('[')?;
     let (ts_full, rest) = rest.split_once("] [")?;
@@ -285,10 +299,11 @@ fn parse_log_line(line: &str) -> Option<(BufferHistoryEntry, String, String)> {
     };
 
     let hhmm = ts_full.get(11..16).unwrap_or("00:00").to_string();
-    let iso_time = NaiveDateTime::parse_from_str(ts_full, "%Y-%m-%d %H:%M:%S")
+    let parsed_dt = NaiveDateTime::parse_from_str(ts_full, "%Y-%m-%d %H:%M:%S")
         .ok()
-        .and_then(|ndt| Local.from_local_datetime(&ndt).single())
-        .map(|dt| dt.with_timezone(&Utc).to_rfc3339());
+        .and_then(|ndt| Local.from_local_datetime(&ndt).single());
+    let ts_secs = parsed_dt.map(|dt| dt.timestamp());
+    let iso_time = parsed_dt.map(|dt| dt.with_timezone(&Utc).to_rfc3339());
 
     Some((
         BufferHistoryEntry {
@@ -300,6 +315,7 @@ fn parse_log_line(line: &str) -> Option<(BufferHistoryEntry, String, String)> {
         },
         nick.to_string(),
         target.to_string(),
+        ts_secs,
     ))
 }
 
@@ -381,6 +397,25 @@ mod tests {
         let page2 = store.read_buffer_history("#CHAN", Some("me"), 2, 2).unwrap();
         assert_eq!(page2.len(), 1);
         assert_eq!(page2[0].message, "first");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deduplicates_duplicate_history_entries() {
+        let dir = std::env::temp_dir().join(format!("jbirc-buf-dedup-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = LogStore::from_dir(dir.clone()).unwrap();
+
+        store.append("SENT", "me", "#chan", "hello world");
+        store.append("MSG", "me", "#chan", "hello world");
+        store.append("MSG", "alice", "#chan", "hi there");
+        store.append("MSG", "alice", "#chan", "hi there");
+
+        let page = store.read_buffer_history("#chan", Some("me"), 10, 0).unwrap();
+        assert_eq!(page.len(), 2);
+        assert_eq!(page[0].message, "hello world");
+        assert_eq!(page[1].message, "hi there");
 
         let _ = fs::remove_dir_all(&dir);
     }

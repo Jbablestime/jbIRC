@@ -375,7 +375,9 @@ impl IrcManager {
                     let text = args.next().unwrap_or("").trim();
                     if !dest.is_empty() && !text.is_empty() {
                         send_chunked_privmsg(&cmd_tx, &dest, text).await?;
-                        logs.append("SENT", &current_nick, &dest, text);
+                        if !server_caps.echo_message {
+                            logs.append("SENT", &current_nick, &dest, text);
+                        }
                     }
                 }
                 "/notice" => {
@@ -390,7 +392,9 @@ impl IrcManager {
                             })
                             .await
                             .map_err(|_| "IRC connection closed".to_string())?;
-                        logs.append("NOTICE", &current_nick, &dest, text);
+                        if !server_caps.echo_message {
+                            logs.append("NOTICE", &current_nick, &dest, text);
+                        }
                     }
                 }
                 "/me" => {
@@ -402,7 +406,9 @@ impl IrcManager {
                             })
                             .await
                             .map_err(|_| "IRC connection closed".to_string())?;
-                        logs.append("ACTION", &current_nick, &target, rest);
+                        if !server_caps.echo_message {
+                            logs.append("ACTION", &current_nick, &target, rest);
+                        }
                     }
                 }
                 "/join" | "/j" => {
@@ -671,7 +677,9 @@ impl IrcManager {
             }
         } else if !target.is_empty() && target != "System" {
             send_chunked_privmsg(&cmd_tx, &target, &raw_msg).await?;
-            logs.append("SENT", &current_nick, &target, &raw_msg);
+            if !server_caps.echo_message {
+                logs.append("SENT", &current_nick, &target, &raw_msg);
+            }
         }
 
         Ok(())
@@ -1282,6 +1290,10 @@ where
                         let batch_type = batch_id
                             .as_ref()
                             .and_then(|bid| active_batches.get(bid).cloned());
+                        let is_history_batch = matches!(
+                            batch_type.as_deref().map(|s| s.to_ascii_lowercase()).as_deref(),
+                            Some("chathistory" | "draft/chathistory" | "znc.in/playback")
+                        );
                         let tag_account = parsed.tags.get("account").cloned();
 
                         let base_event = |nick: String, target: Option<String>, message: String, msg_type: &str| IrcMessageEvent {
@@ -1782,7 +1794,9 @@ where
                                     if nick == current_nick && !tracked_channels.iter().any(|c| c.eq_ignore_ascii_case(channel)) {
                                         tracked_channels.push(channel.clone());
                                     }
-                                    logs.append("SYS", &nick, channel, "Joined channel");
+                                    if !is_history_batch {
+                                        logs.append("SYS", &nick, channel, "Joined channel");
+                                    }
                                     if is_current() {
                                         let mut ev = base_event(nick, Some(channel.clone()), "joined".to_string(), "join");
                                         ev.account = ext_account;
@@ -1845,7 +1859,9 @@ where
                                 if let (Some(target), Some(text)) = (parsed.params.first(), parsed.params.get(1)) {
                                     let nick = parsed.prefix_nick.clone().unwrap_or_else(|| "Server".to_string());
                                     if let Some(action) = parse_ctcp_action(text) {
-                                        logs.append("ACTION", &nick, target, action);
+                                        if !is_history_batch {
+                                            logs.append("ACTION", &nick, target, action);
+                                        }
                                         if is_current() {
                                             emit_message(app, base_event(nick, Some(target.clone()), action.to_string(), "action"));
                                         }
@@ -1866,7 +1882,9 @@ where
                                             _ => {}
                                         }
                                     } else {
-                                        logs.append("MSG", &nick, target, text);
+                                        if !is_history_batch {
+                                            logs.append("MSG", &nick, target, text);
+                                        }
                                         if is_current() {
                                             emit_message(app, base_event(nick, Some(target.clone()), text.clone(), "message"));
                                         }
@@ -1885,7 +1903,9 @@ where
                                     } else {
                                         target.clone()
                                     };
-                                    logs.append("NOTICE", &nick, &dest, text);
+                                    if !is_history_batch {
+                                        logs.append("NOTICE", &nick, &dest, text);
+                                    }
                                     if is_current() {
                                         emit_message(app, base_event(nick, Some(dest), text.clone(), "notice"));
                                     }

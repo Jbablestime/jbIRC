@@ -235,8 +235,41 @@ export const windowControls = {
     await getCurrentWindow().minimize();
   },
   async toggleMaximize() {
-    if (!this.isDesktopWindow()) return;
-    await getCurrentWindow().toggleMaximize();
+    if (!this.isDesktopWindow()) return false;
+    const win = getCurrentWindow();
+    await win.toggleMaximize();
+    return win.isMaximized();
+  },
+  async isMaximized() {
+    if (!this.isDesktopWindow()) return false;
+    try {
+      return await getCurrentWindow().isMaximized();
+    } catch {
+      return false;
+    }
+  },
+  onResized(callback) {
+    if (!this.isDesktopWindow()) return () => {};
+    let cancelled = false;
+    let unlistenFn = null;
+
+    getCurrentWindow()
+      .onResized(() => {
+        if (!cancelled) callback();
+      })
+      .then((unlisten) => {
+        if (cancelled) {
+          unlisten();
+        } else {
+          unlistenFn = unlisten;
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      if (unlistenFn) unlistenFn();
+    };
   },
   async close() {
     if (!this.isDesktopWindow()) return;

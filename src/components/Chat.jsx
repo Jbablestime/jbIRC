@@ -568,8 +568,10 @@ export default function Chat({ connectionDetails, isConnected, onDisconnect }) {
     const chathistoryQueueRef = useRef({});
     const autoLoadedBuffersRef = useRef({});
     const localHistoryOffsetRef = useRef({});
+    const localHistoryInFlightRef = useRef({});
     const serverHistoryExhaustedRef = useRef({});
     const historyTimeoutRef = useRef(null);
+    const userPopupRef = useRef(null);
     const suppressAutoScrollRef = useRef(false);
     const lastTypingSentRef = useRef(0);
     const msgIdRef = useRef(1);
@@ -1750,6 +1752,10 @@ export default function Chat({ connectionDetails, isConnected, onDisconnect }) {
             return;
         }
         const offsetKey = `${sid}:${bufferName.toLowerCase()}`;
+        if (localHistoryInFlightRef.current[offsetKey]) {
+            return;
+        }
+        localHistoryInFlightRef.current[offsetKey] = true;
         const currentOffset = localHistoryOffsetRef.current[offsetKey] || 0;
         try {
             const entries = await ircBridge.readBufferHistory({
@@ -1791,9 +1797,30 @@ export default function Chat({ connectionDetails, isConnected, onDisconnect }) {
         } catch {
             if (!auto) setHistoryNotice('Could not read local history.');
         } finally {
+            delete localHistoryInFlightRef.current[offsetKey];
             setHistoryLoading(false);
         }
     }, []);
+
+    useEffect(() => {
+        if (!userPopup) return;
+        const onPointerDown = (e) => {
+            if (userPopupRef.current && !userPopupRef.current.contains(e.target)) {
+                setUserPopup(null);
+            }
+        };
+        const onKeyDown = (e) => {
+            if (e.key === 'Escape') {
+                setUserPopup(null);
+            }
+        };
+        document.addEventListener('pointerdown', onPointerDown, true);
+        document.addEventListener('keydown', onKeyDown, true);
+        return () => {
+            document.removeEventListener('pointerdown', onPointerDown, true);
+            document.removeEventListener('keydown', onKeyDown, true);
+        };
+    }, [userPopup]);
 
     const requestBufferHistory = useCallback((srv, bufferName, { auto = false } = {}) => {
         if (!srv || !bufferName || bufferName === 'System') return;
@@ -1926,7 +1953,7 @@ export default function Chat({ connectionDetails, isConnected, onDisconnect }) {
     }, []);
 
     const handleTouchStart = useCallback((e) => {
-        if (window.innerWidth >= 768 || settingsRef.current.mobileSwipeDrawers === false || isSettingsOpen || logsModalOpen || listModalOpen || connectModalOpen || isKeyboardOpen()) {
+        if (window.innerWidth >= 768 || settingsRef.current.mobileSwipeDrawers === false || userPopup || isSettingsOpen || logsModalOpen || listModalOpen || connectModalOpen || isKeyboardOpen()) {
             dragStateRef.current = null;
             return;
         }
@@ -1943,7 +1970,7 @@ export default function Chat({ connectionDetails, isConnected, onDisconnect }) {
             mode: null,
             progress: mobileChannelsOpen || mobileUsersOpen ? 1 : 0,
         };
-    }, [isSettingsOpen, logsModalOpen, listModalOpen, connectModalOpen, mobileChannelsOpen, mobileUsersOpen]);
+    }, [userPopup, isSettingsOpen, logsModalOpen, listModalOpen, connectModalOpen, mobileChannelsOpen, mobileUsersOpen]);
 
     const handleTouchMove = useCallback((e) => {
         const drag = dragStateRef.current;
@@ -2414,9 +2441,17 @@ export default function Chat({ connectionDetails, isConnected, onDisconnect }) {
 
             {userPopup && (
                 <>
-                    <div className="fixed inset-0 z-40 cursor-default" onClick={() => setUserPopup(null)} />
                     <div
-                        className="fixed z-50 bg-neutral-950 border border-neutral-800 shadow-2xl p-3 w-60 rounded-sm"
+                        className="fixed inset-0 z-[55] cursor-default"
+                        onPointerDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setUserPopup(null);
+                        }}
+                    />
+                    <div
+                        ref={userPopupRef}
+                        className="fixed z-[60] bg-neutral-950 border border-neutral-800 shadow-2xl p-3 w-60 rounded-sm"
                         style={{ top: userPopup.y, left: userPopup.x }}
                     >
                         <div className={`absolute left-4 w-3 h-3 bg-neutral-950 border-neutral-800 transform rotate-45 ${
